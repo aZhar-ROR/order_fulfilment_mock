@@ -20,7 +20,8 @@ _idem: dict[str, dict] = {}
 SERVER_ERR_RATE = float(os.getenv("SERVER_ERR_RATE", "0.3"))   # 500 internal errors
 RATE_LIMIT_RATE = float(os.getenv("RATE_LIMIT_RATE", "0.1"))   # 429 rate-limit
 TIMEOUT_DELAY   = float(os.getenv("TIMEOUT_DELAY",   "0.0"))   # extra seconds of lag
-PERM_REJECT_SKUS = set(filter(None, os.getenv("PERM_REJECT_SKUS", "").split(",")))
+PERM_REJECT_SKUS       = set(filter(None, os.getenv("PERM_REJECT_SKUS",       "").split(",")))
+PERM_REJECT_CUSTOMERS  = set(filter(None, os.getenv("PERM_REJECT_CUSTOMERS",  "").split(",")))
 
 
 def _simulate_failure(service: str) -> Optional[tuple[int, str]]:
@@ -53,6 +54,7 @@ class ChargeReq(BaseModel):
     order_id: str
     amount: float
     payment_method: str
+    customer_id: Optional[str] = None
 
 class ShipReq(BaseModel):
     order_id: str
@@ -104,6 +106,12 @@ async def charge_payment(body: ChargeReq, req: Request):
 
     if TIMEOUT_DELAY:
         await asyncio.sleep(TIMEOUT_DELAY)
+
+    # Permanent rejection for blocked customers
+    if body.customer_id and body.customer_id in PERM_REJECT_CUSTOMERS:
+        return JSONResponse(status_code=422, content={
+            "error": "customer_blocked", "permanent": True
+        })
 
     if err := _simulate_failure("payment"):
         return JSONResponse(status_code=err[0], content={"error": err[1]})
@@ -173,6 +181,9 @@ async def health():
         "failure_profile": {
             "server_err_rate": SERVER_ERR_RATE,
             "rate_limit_rate": RATE_LIMIT_RATE,
+            "timeout_delay": TIMEOUT_DELAY,
+            "perm_reject_skus": sorted(PERM_REJECT_SKUS),
+            "perm_reject_customers": sorted(PERM_REJECT_CUSTOMERS),
         },
     }
 
